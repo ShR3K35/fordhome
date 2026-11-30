@@ -30,10 +30,8 @@ sealed interface Screen {
     data object Main : Screen
 }
 
-enum class ClimateMode { HEAT, COOL }
-
 /** Action en cours d'exécution (pour afficher un indicateur sur le bon bouton). */
-enum class Busy { LOCK, ENGINE, CLIMATE, REFRESH }
+enum class Busy { LOCK, CLIMATE, REFRESH }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -71,10 +69,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _tariff = MutableStateFlow(prefs.getFloat("tariff", 0.20f).toDouble())
     val tariff: StateFlow<Double> = _tariff.asStateFlow()
 
-    private val _climateMode = MutableStateFlow(
-        if (prefs.getString("climate_mode", "HEAT") == "COOL") ClimateMode.COOL else ClimateMode.HEAT
-    )
-    val climateMode: StateFlow<ClimateMode> = _climateMode.asStateFlow()
+    private val _defrost = MutableStateFlow(prefs.getBoolean("climate_defrost", false))
+    val defrost: StateFlow<Boolean> = _defrost.asStateFlow()
 
     private val _temperature = MutableStateFlow(prefs.getFloat("climate_temp", 21f).toDouble())
     val temperature: StateFlow<Double> = _temperature.asStateFlow()
@@ -212,14 +208,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else runCommand(Busy.LOCK, "lock", "Voiture verrouillée.")
     }
 
-    fun toggleEngine() {
-        if (status.value?.remoteStartActive == true) runCommand(Busy.ENGINE, "cancelRemoteStart", "Démarrage à distance arrêté.")
-        else runCommand(Busy.ENGINE, "remoteStart", "Voiture démarrée à distance.")
-    }
-
-    fun setClimateMode(mode: ClimateMode) {
-        _climateMode.value = mode
-        prefs.edit().putString("climate_mode", mode.name).apply()
+    fun setDefrost(on: Boolean) {
+        _defrost.value = on
+        prefs.edit().putBoolean("climate_defrost", on).apply()
     }
 
     fun changeTemperature(delta: Double) {
@@ -229,24 +220,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Climatisation à distance : on règle le profil de climatisation de la voiture
-     * (température, dégivrage) puis on lance le démarrage à distance.
+     * Climatisation à distance : Ford n'a qu'une commande, le démarrage à distance.
+     * On règle d'abord le profil de climatisation (température cible, dégivrage),
+     * puis on lance le démarrage ; la voiture chauffe ou refroidit selon la température.
      */
     fun toggleClimate() {
         if (status.value?.remoteStartActive == true) {
             runCommand(Busy.CLIMATE, "cancelRemoteStart", "Climatisation arrêtée.")
             return
         }
-        val heat = _climateMode.value == ClimateMode.HEAT
+        val defrost = _defrost.value
         val temp = _temperature.value
-        runCommand(Busy.CLIMATE, "remoteStart", if (heat) "Chauffage lancé." else "Climatisation lancée.") {
+        runCommand(Busy.CLIMATE, "remoteStart", "Climatisation lancée.") {
             runCatching {
                 val profile = api.remoteClimateProfile()
                 val updated = JSONArray()
                 val wanted = mapOf(
                     "SetPointTemp_Rq" to String.format(Locale.US, "%.1f", temp).replace('.', '_'),
-                    "RccRearDefrost_Rq" to if (heat) "On" else "Off",
-                    "RccHeatedWindshield_Rq" to if (heat) "On" else "Off",
+                    "RccRearDefrost_Rq" to if (defrost) "On" else "Off",
+                    "RccHeatedWindshield_Rq" to if (defrost) "On" else "Off",
                 )
                 val seen = mutableSetOf<String>()
                 for (i in 0 until profile.length()) {

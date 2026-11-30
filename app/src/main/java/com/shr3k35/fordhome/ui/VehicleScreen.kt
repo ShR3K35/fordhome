@@ -27,6 +27,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,7 +67,7 @@ fun VehicleScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
     val status by vm.status.collectAsStateWithLifecycle()
     val connection by vm.connection.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val mode by vm.climateMode.collectAsStateWithLifecycle()
+    val defrost by vm.defrost.collectAsStateWithLifecycle()
     val temp by vm.temperature.collectAsStateWithLifecycle()
     val s = status ?: VehicleStatus()
 
@@ -80,7 +84,13 @@ fun VehicleScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(vm.vehicleName, color = C.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Text(updateText(status, connection, now), color = C.Muted, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(7.dp).clip(CircleShape)
+                            .background(if (connection == Connection.CONNECTED) C.Ok else C.Heat)
+                    )
+                    Text(updateText(status, connection, now), color = C.Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
+                }
             }
             RoundIconButton(Ico.Refresh, "Actualiser", busy == Busy.REFRESH) { vm.refresh() }
             Spacer(Modifier.width(8.dp))
@@ -89,10 +99,9 @@ fun VehicleScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
 
         LockCard(s, busy == Busy.LOCK, enabled = busy == null && status != null) { vm.toggleLock() }
         EnergyCard(s)
-        ControlsCard(
-            s = s, busy = busy, mode = mode, temp = temp, enabled = status != null,
-            onEngine = vm::toggleEngine, onMode = vm::setClimateMode,
-            onTemp = vm::changeTemperature, onClimate = vm::toggleClimate,
+        ClimateCard(
+            s = s, busy = busy, temp = temp, defrost = defrost, enabled = status != null,
+            onTemp = vm::changeTemperature, onDefrost = vm::setDefrost, onToggle = vm::toggleClimate,
         )
 
         // Petites cases d'état
@@ -108,19 +117,19 @@ fun VehicleScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
 }
 
 private fun updateText(status: VehicleStatus?, connection: Connection, now: Long): String {
+    val live = connection == Connection.CONNECTED
     if (status == null) {
-        return if (connection == Connection.CONNECTED) "Connecté, en attente des données…" else "Connexion à la voiture…"
+        return if (live) "Connecté, en attente des données…" else "Connexion à la voiture…"
     }
-    val last = status.lastUpdate ?: return "Connecté"
-    val minutes = (now - last) / 60
+    val last = status.lastUpdate ?: return if (live) "En direct" else "Hors ligne · reconnexion…"
+    val minutes = ((now - last) / 60).coerceAtLeast(0)
     val ago = when {
         minutes < 1 -> "à l'instant"
         minutes < 60 -> "il y a $minutes min"
         minutes < 24 * 60 -> "il y a ${minutes / 60} h"
-        else -> "le " + DateTimeFormatter.ofPattern("d MMM", Locale.FRENCH).format(Instant.ofEpochSecond(last).atZone(ZoneId.systemDefault()))
+        else -> "du " + DateTimeFormatter.ofPattern("d MMM", Locale.FRENCH).format(Instant.ofEpochSecond(last).atZone(ZoneId.systemDefault()))
     }
-    val live = if (connection == Connection.CONNECTED) "" else " · hors ligne"
-    return "Mis à jour $ago$live"
+    return if (live) "En direct · mis à jour $ago" else "Hors ligne · données " + (if (ago.startsWith("il y a")) "d'$ago" else ago)
 }
 
 @Composable
@@ -184,8 +193,13 @@ private fun LockCard(s: VehicleStatus, busy: Boolean, enabled: Boolean, onToggle
             colors = ButtonDefaults.outlinedButtonColors(containerColor = C.Ground, contentColor = C.Text),
             modifier = Modifier.height(44.dp)
         ) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = C.Text, strokeWidth = 2.dp)
-            else Text(if (locked) "Déverrouiller" else "Verrouiller", fontWeight = FontWeight.SemiBold)
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(14.dp), color = C.Text, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Envoi…", fontWeight = FontWeight.SemiBold)
+            } else {
+                Text(if (locked) "Déverrouiller" else "Verrouiller", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -256,102 +270,96 @@ private fun Gauge(icon: ImageVector, color: Color, label: String, percent: Doubl
 }
 
 @Composable
-private fun ControlsCard(
-    s: VehicleStatus, busy: Busy?, mode: ClimateMode, temp: Double, enabled: Boolean,
-    onEngine: () -> Unit, onMode: (ClimateMode) -> Unit, onTemp: (Double) -> Unit, onClimate: () -> Unit,
+private fun ClimateCard(
+    s: VehicleStatus, busy: Busy?, temp: Double, defrost: Boolean, enabled: Boolean,
+    onTemp: (Double) -> Unit, onDefrost: (Boolean) -> Unit, onToggle: () -> Unit,
 ) {
     val running = s.remoteStartActive
-    val modeColor = if (mode == ClimateMode.HEAT) C.Heat else C.Cool
+    val pending = busy == Busy.CLIMATE
+    val stateColor = when {
+        pending -> C.Muted
+        running -> C.Ok
+        else -> C.Faint
+    }
+    val stateText = when {
+        pending -> "Envoi à la voiture"
+        running -> remoteStartText(s)
+        else -> "Arrêtée"
+    }
     Card {
-        Text("Commandes à distance", color = C.Muted, fontSize = 13.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Climatisation à distance", color = C.Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Box(Modifier.size(7.dp).clip(CircleShape).background(stateColor))
+            Text(stateText, color = stateColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp))
+        }
 
-        // Démarrage / arrêt
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StepButton("−", "Baisser la température") { onTemp(-0.5) }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    fmt(temp, if (temp % 1.0 == 0.0) 0 else 1) + " °C",
+                    color = if (temp >= 20.0) C.Heat else C.Cool, fontSize = 30.sp, fontWeight = FontWeight.Bold
+                )
+                Text("La voiture chauffe ou refroidit pour l'atteindre", color = C.Muted, fontSize = 11.sp, textAlign = TextAlign.Center)
+            }
+            StepButton("+", "Augmenter la température") { onTemp(0.5) }
+        }
+
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(value = defrost, role = Role.Switch, onValueChange = onDefrost),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Dégivrage", color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Pare-brise et lunette arrière chauffants", color = C.Muted, fontSize = 12.sp)
+            }
+            Switch(
+                checked = defrost, onCheckedChange = null,
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = C.Accent, checkedThumbColor = C.Text,
+                    uncheckedTrackColor = C.Border, uncheckedThumbColor = C.Text, uncheckedBorderColor = C.Border,
+                )
+            )
+        }
+
         Button(
-            onClick = onEngine,
+            onClick = onToggle,
             enabled = enabled && busy == null,
             shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, if (running) C.StopBorder else C.Accent),
             colors = ButtonDefaults.buttonColors(
                 containerColor = if (running) C.StopBg else C.Accent,
                 contentColor = if (running) C.StopText else C.OnAccent,
-                disabledContainerColor = C.Surface2, disabledContentColor = C.Muted,
+                disabledContainerColor = C.Surface2, disabledContentColor = C.Text,
             ),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (busy == Busy.ENGINE) CircularProgressIndicator(Modifier.size(22.dp), color = spinnerColor(running), strokeWidth = 2.dp)
-                else Icon(Ico.Power, contentDescription = null, modifier = Modifier.size(24.dp))
-                Column {
-                    Text(if (running) "Arrêter le moteur" else "Démarrer le moteur", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (running) remoteStartText(s) else "Démarrage à distance",
-                        fontSize = 12.sp
-                    )
-                }
+            if (pending) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = C.Text, strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("Envoi à la voiture…", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            } else {
+                Icon(Ico.Power, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(if (running) "Arrêter" else "Lancer la climatisation", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
         }
-
-        // Chauffage / clim
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Ground).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Segment("Chauffage", mode == ClimateMode.HEAT, C.Heat, Modifier.weight(1f)) { onMode(ClimateMode.HEAT) }
-            Segment("Climatisation", mode == ClimateMode.COOL, C.Cool, Modifier.weight(1f)) { onMode(ClimateMode.COOL) }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StepButton("−", "Baisser la température") { onTemp(-0.5) }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(fmt(temp, if (temp % 1.0 == 0.0) 0 else 1) + " °C", color = modeColor, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Text("Température cible", color = C.Muted, fontSize = 11.sp)
-            }
-            StepButton("+", "Augmenter la température") { onTemp(0.5) }
-        }
-
-        val climLabel = when {
-            running -> if (mode == ClimateMode.HEAT) "Arrêter le chauffage" else "Arrêter la clim"
-            mode == ClimateMode.HEAT -> "Lancer le chauffage"
-            else -> "Lancer la clim"
-        }
-        Button(
-            onClick = onClimate,
-            enabled = enabled && busy == null,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, modeColor),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (running) C.Ground else modeColor,
-                contentColor = if (running) modeColor else C.Ground,
-                disabledContainerColor = C.Surface2, disabledContentColor = C.Muted,
-            ),
-            modifier = Modifier.fillMaxWidth().height(50.dp)
-        ) {
-            if (busy == Busy.CLIMATE) CircularProgressIndicator(Modifier.size(20.dp), color = if (running) modeColor else C.Ground, strokeWidth = 2.dp)
-            else Text(climLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        }
+        Text(
+            when {
+                pending -> "La voiture répond en 10 à 60 secondes"
+                running -> "Démarrage à distance en cours"
+                else -> "Démarre la voiture à distance, elle s'arrête seule"
+            },
+            color = C.Faint, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+        )
     }
 }
-
-private fun spinnerColor(running: Boolean): Color = if (running) C.StopText else C.OnAccent
 
 private fun remoteStartText(s: VehicleStatus): String {
     val end = s.remoteStartEndsAt ?: return "En marche"
     val mins = ((end - System.currentTimeMillis() / 1000) / 60).coerceAtLeast(0)
     return "En marche · arrêt auto dans $mins min"
-}
-
-@Composable
-private fun Segment(label: String, selected: Boolean, color: Color, modifier: Modifier, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        shape = RoundedCornerShape(9.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (selected) C.Surface2 else Color.Transparent,
-            contentColor = if (selected) color else C.Muted,
-        ),
-        elevation = null,
-        modifier = modifier.height(44.dp)
-    ) { Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
 }
 
 @Composable

@@ -175,7 +175,7 @@ fun ConsumptionScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("Recharges de la période", color = C.Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 Text(
-                    "Tarif ${num(tariff, 2)} €/kWh", color = C.AccentSoft, fontSize = 12.sp,
+                    "Tarif ${num(tariff, 2)} €/kWh · modifier", color = C.AccentSoft, fontSize = 12.sp,
                     modifier = Modifier.clickable { showTariff = true }.padding(4.dp)
                 )
             }
