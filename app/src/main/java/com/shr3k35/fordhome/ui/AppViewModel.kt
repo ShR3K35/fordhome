@@ -50,6 +50,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val status: StateFlow<VehicleStatus?> = stream.status
     val connection: StateFlow<Connection> = stream.connection
+    val streamError: StateFlow<String?> = stream.error
 
     private val _busy = MutableStateFlow<Busy?>(null)
     val busy: StateFlow<Busy?> = _busy.asStateFlow()

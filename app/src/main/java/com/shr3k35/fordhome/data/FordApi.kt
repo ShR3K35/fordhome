@@ -107,7 +107,7 @@ class FordApi(private val store: SecureStore) {
         }
 
         // 2. jeton B2C -> jeton Ford
-        val body = JSONObject().put("idpToken", idpToken).toString().toRequestBody(json)
+        val body = JSONObject().put("idpToken", idpToken).toString().toByteArray().toRequestBody(json)
         val ford = http.newCall(
             Request.Builder().url("${FordConfig.FOUNDATIONAL_API}/token/v2/cat-with-b2c-access-token")
                 .header("Application-Id", FordConfig.APP_ID)
@@ -131,7 +131,7 @@ class FordApi(private val store: SecureStore) {
 
     private fun refreshFordToken() {
         val rt = refreshToken ?: throw AuthExpiredException()
-        val body = JSONObject().put("refresh_token", rt).toString().toRequestBody(json)
+        val body = JSONObject().put("refresh_token", rt).toString().toByteArray().toRequestBody(json)
         http.newCall(
             Request.Builder().url("${FordConfig.FOUNDATIONAL_API}/token/v2/cat-with-refresh-token")
                 .header("Application-Id", FordConfig.APP_ID)
@@ -203,7 +203,7 @@ class FordApi(private val store: SecureStore) {
                 .get().build()
             http.newCall(req).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
-                if (resp.code !in listOf(200, 207)) throw FordApiException("Garage : HTTP ${resp.code}", resp.code)
+                if (resp.code !in listOf(200, 207)) throw httpError("Garage", resp.code, text)
                 val trimmed = text.trim()
                 val arr: JSONArray = when {
                     trimmed.startsWith("[") -> JSONArray(trimmed)
@@ -235,7 +235,7 @@ class FordApi(private val store: SecureStore) {
                 .header("deviceId", vin)
                 .get().build()
             http.newCall(req).execute().use { resp ->
-                if (resp.code != 200) throw FordApiException("Historique de charge : HTTP ${resp.code}", resp.code)
+                if (resp.code != 200) throw httpError("Historique de charge", resp.code, resp.body?.string())
                 val obj = readJson(resp)
                 val arr = obj.optJSONArray("energyTransferLogs") ?: JSONArray()
                 (0 until arr.length()).mapNotNull { ChargeSession.fromFordLog(arr.optJSONObject(it)) }
@@ -248,11 +248,11 @@ class FordApi(private val store: SecureStore) {
         val token = fordToken()
         val vin = vin ?: throw FordApiException("Aucun véhicule choisi")
         return withContext(Dispatchers.IO) {
-            val body = JSONObject().put("vin", vin).toString().toRequestBody(json)
+            val body = JSONObject().put("vin", vin).toString().toByteArray().toRequestBody(json)
             val req = Request.Builder().url("${FordConfig.VEHICLE_API}/rcc/profile/status")
                 .fordHeaders(token).post(body).build()
             http.newCall(req).execute().use { resp ->
-                if (resp.code != 200) throw FordApiException("Profil clim : HTTP ${resp.code}", resp.code)
+                if (resp.code != 200) throw httpError("Profil clim", resp.code, resp.body?.string())
                 readJson(resp).optJSONArray("rccUserProfiles") ?: JSONArray()
             }
         }
@@ -266,11 +266,11 @@ class FordApi(private val store: SecureStore) {
                 .put("crccStateFlag", "On")
                 .put("userPreferences", preferences)
                 .put("vin", vin)
-                .toString().toRequestBody(json)
+                .toString().toByteArray().toRequestBody(json)
             val req = Request.Builder().url("${FordConfig.VEHICLE_API}/rcc/profile/update")
                 .fordHeaders(token).put(body).build()
             http.newCall(req).execute().use { resp ->
-                if (resp.code !in 200..205) throw FordApiException("Mise à jour clim : HTTP ${resp.code}", resp.code)
+                if (resp.code !in 200..205) throw httpError("Mise à jour clim", resp.code, resp.body?.string())
             }
         }
     }
@@ -288,13 +288,13 @@ class FordApi(private val store: SecureStore) {
                 .put("tags", JSONObject())
                 .put("type", type)
                 .put("wakeUp", true)
-                .toString().toRequestBody(json)
+                .toString().toByteArray().toRequestBody(json)
             val req = Request.Builder()
                 .url("${FordConfig.AUTONOMIC_URL}/command/vehicles/$vin/commands")
                 .header("Authorization", "Bearer $token")
                 .post(body).build()
             http.newCall(req).execute().use { resp ->
-                if (resp.code !in 200..205) throw FordApiException("Commande refusée (HTTP ${resp.code})", resp.code)
+                if (resp.code !in 200..205) throw httpError("Commande « $type »", resp.code, resp.body?.string())
                 val obj = readJson(resp)
                 listOf("id", "commandId", "correlationId").firstNotNullOfOrNull { k ->
                     obj.optString(k).takeIf { it.isNotEmpty() }
@@ -319,6 +319,7 @@ class FordApi(private val store: SecureStore) {
     // ------------------------------------------------------------------
 
     private fun readJson(resp: Response): JSONObject {
+        if (resp.code == 403) throw httpError("Accès", 403, resp.body?.string())
         val text = resp.body?.string().orEmpty()
         return try {
             JSONObject(text)
@@ -331,4 +332,30 @@ class FordApi(private val store: SecureStore) {
         obj.optString("error_description").ifEmpty {
             obj.optString("message").ifEmpty { obj.optString("error").ifEmpty { "erreur inconnue" } }
         }
+
+    companion object {
+        /**
+         * Construit un message d'erreur lisible avec le détail renvoyé par Ford.
+         * Cas connu : 403 « not authorized to perform » = le véhicule n'est pas
+         * autorisé pour ce compte FordPass.
+         */
+        fun httpError(what: String, code: Int, body: String?): FordApiException {
+            val detail = body?.trim().orEmpty().let { raw ->
+                runCatching {
+                    val o = JSONObject(raw)
+                    listOf("message", "error_description", "description", "error")
+                        .firstNotNullOfOrNull { k -> o.optString(k).takeIf { it.isNotBlank() } }
+                }.getOrNull() ?: raw.take(160).takeIf { it.isNotBlank() && !it.startsWith("<") }
+            }
+            if (code == 403 && detail?.uppercase()?.contains("NOT AUTHORIZED") == true) {
+                return FordApiException(NOT_AUTHORIZED_MESSAGE, code)
+            }
+            return FordApiException("$what : HTTP $code" + (detail?.let { " – $it" } ?: ""), code)
+        }
+
+        const val NOT_AUTHORIZED_MESSAGE =
+            "Ford refuse l'accès à ce véhicule pour ce compte (403). Ouvre FordPass avec ce même compte : " +
+                "le véhicule doit y apparaître et être autorisé (invitation acceptée, ou autorisation " +
+                "confirmée sur l'écran de la voiture)."
+    }
 }

@@ -35,6 +35,10 @@ class TelemetryStream(private val api: FordApi, private val scope: CoroutineScop
     private val _status = MutableStateFlow<VehicleStatus?>(null)
     val status: StateFlow<VehicleStatus?> = _status.asStateFlow()
 
+    /** Dernière erreur de connexion au flux (null quand tout va bien). */
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
     private val _authExpired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val authExpired: SharedFlow<Unit> = _authExpired.asSharedFlow()
 
@@ -86,6 +90,7 @@ class TelemetryStream(private val api: FordApi, private val scope: CoroutineScop
                 _authExpired.tryEmit(Unit)
             } catch (e: Exception) {
                 _connection.value = Connection.DISCONNECTED
+                _error.value = e.message ?: "Connexion à Ford impossible"
                 scheduleReconnect()
             }
         }
@@ -104,6 +109,7 @@ class TelemetryStream(private val api: FordApi, private val scope: CoroutineScop
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             _connection.value = Connection.CONNECTED
+            _error.value = null
             retryDelayMs = 3_000L
         }
 
@@ -111,13 +117,27 @@ class TelemetryStream(private val api: FordApi, private val scope: CoroutineScop
             val msg = runCatching { JSONObject(text) }.getOrNull() ?: return
             when {
                 msg.has("_data") -> msg.optJSONObject("_data")?.let { handleData(it) }
-                msg.has("_error") -> webSocket.close(1000, null) // jeton expiré, etc. : on se reconnecte
+                msg.has("_error") -> {
+                    // jeton expiré, véhicule non autorisé... : on garde le détail et on se reconnecte
+                    _error.value = "Flux temps réel : " + msg.opt("_error").toString().take(160)
+                    webSocket.close(1000, null)
+                }
             }
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = onEnded(webSocket)
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = onEnded(webSocket)
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (socket === webSocket) {
+                _error.value = if (response != null) {
+                    val body = runCatching { response.body?.string() }.getOrNull()
+                    FordApi.httpError("Flux temps réel", response.code, body).message
+                } else {
+                    "Flux temps réel : " + (t.message ?: t.javaClass.simpleName)
+                }
+            }
+            onEnded(webSocket)
+        }
 
         private fun onEnded(webSocket: WebSocket) {
             if (socket === webSocket) {

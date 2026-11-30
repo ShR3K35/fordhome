@@ -68,6 +68,7 @@ fun VehicleScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
     val connection by vm.connection.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val defrost by vm.defrost.collectAsStateWithLifecycle()
+    val streamError by vm.streamError.collectAsStateWithLifecycle()
     val temp by vm.temperature.collectAsStateWithLifecycle()
     val s = status ?: VehicleStatus()
 
@@ -95,6 +96,16 @@ fun VehicleScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
             RoundIconButton(Ico.Refresh, "Actualiser", busy == Busy.REFRESH) { vm.refresh() }
             Spacer(Modifier.width(8.dp))
             RoundIconButton(Ico.Logout, "Se déconnecter", false) { vm.logout() }
+        }
+
+        streamError?.let { err ->
+            if (connection != Connection.CONNECTED) {
+                Text(
+                    err, color = Color(0xFFFFC9A3), fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.WarnBg)
+                        .border(1.dp, C.WarnBorder, RoundedCornerShape(14.dp)).padding(12.dp)
+                )
+            }
         }
 
         LockCard(s, busy == Busy.LOCK, enabled = busy == null && status != null) { vm.toggleLock() }
