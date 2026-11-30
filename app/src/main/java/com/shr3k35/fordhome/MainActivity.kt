@@ -49,6 +49,7 @@ import com.shr3k35.fordhome.ui.Ico
 import com.shr3k35.fordhome.ui.LoginScreen
 import com.shr3k35.fordhome.ui.PickVehicleScreen
 import com.shr3k35.fordhome.ui.Screen
+import com.shr3k35.fordhome.ui.ScheduleScreen
 import com.shr3k35.fordhome.ui.VehicleScreen
 
 class MainActivity : ComponentActivity() {
@@ -111,7 +112,11 @@ private fun MainTabs(vm: AppViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().background(C.Ground)) {
         Box(Modifier.weight(1f).statusBarsPadding()) {
-            if (tab == 0) VehicleScreen(vm) else ConsumptionScreen(vm)
+            when (tab) {
+                0 -> VehicleScreen(vm)
+                1 -> ScheduleScreen(vm)
+                else -> ConsumptionScreen(vm)
+            }
         }
         HorizontalDivider(color = C.Surface2)
         Row(
@@ -119,7 +124,8 @@ private fun MainTabs(vm: AppViewModel) {
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             NavItem("Véhicule", Ico.Car, tab == 0, Modifier.weight(1f)) { tab = 0 }
-            NavItem("Consommation", Ico.Chart, tab == 1, Modifier.weight(1f)) { tab = 1 }
+            NavItem("Départs", Ico.Calendar, tab == 1, Modifier.weight(1f)) { tab = 1 }
+            NavItem("Consommation", Ico.Chart, tab == 2, Modifier.weight(1f)) { tab = 2 }
         }
     }
 }

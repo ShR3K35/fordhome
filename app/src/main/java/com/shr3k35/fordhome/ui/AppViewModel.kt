@@ -7,22 +7,23 @@ import androidx.lifecycle.viewModelScope
 import com.shr3k35.fordhome.data.AuthExpiredException
 import com.shr3k35.fordhome.data.ChargeHistoryStore
 import com.shr3k35.fordhome.data.ChargeSession
+import com.shr3k35.fordhome.data.ClimateSettings
 import com.shr3k35.fordhome.data.CommandResult
 import com.shr3k35.fordhome.data.Connection
 import com.shr3k35.fordhome.data.FordApi
 import com.shr3k35.fordhome.data.GarageVehicle
 import com.shr3k35.fordhome.data.LockState
 import com.shr3k35.fordhome.data.Pkce
+import com.shr3k35.fordhome.data.Schedule
+import com.shr3k35.fordhome.data.ScheduleStore
 import com.shr3k35.fordhome.data.SecureStore
 import com.shr3k35.fordhome.data.TelemetryStream
 import com.shr3k35.fordhome.data.VehicleStatus
+import com.shr3k35.fordhome.schedule.ScheduleScheduler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
-import java.util.Locale
 
 sealed interface Screen {
     data object Login : Screen
@@ -76,7 +77,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _temperature = MutableStateFlow(prefs.getFloat("climate_temp", 21f).toDouble())
     val temperature: StateFlow<Double> = _temperature.asStateFlow()
 
+    private val _heatedSeats = MutableStateFlow(prefs.getBoolean("climate_seats", false))
+    val heatedSeats: StateFlow<Boolean> = _heatedSeats.asStateFlow()
+
+    private val _heatedWheel = MutableStateFlow(prefs.getBoolean("climate_wheel", false))
+    val heatedWheel: StateFlow<Boolean> = _heatedWheel.asStateFlow()
+
+    private val scheduleStore = ScheduleStore(app)
+    private val _schedules = MutableStateFlow(scheduleStore.load())
+    val schedules: StateFlow<List<Schedule>> = _schedules.asStateFlow()
+
     val vehicleName: String get() = api.vehicleName ?: "Mon véhicule"
+    val vehicleImageUrl: String? get() = api.vehicleImageUrl
+
+    private fun currentClimate() = ClimateSettings(
+        temperatureC = _temperature.value,
+        defrost = _defrost.value,
+        heatedSeats = _heatedSeats.value,
+        heatedWheel = _heatedWheel.value,
+    )
 
     private var foreground = false
 
@@ -214,6 +233,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("climate_defrost", on).apply()
     }
 
+    fun setHeatedSeats(on: Boolean) {
+        _heatedSeats.value = on
+        prefs.edit().putBoolean("climate_seats", on).apply()
+    }
+
+    fun setHeatedWheel(on: Boolean) {
+        _heatedWheel.value = on
+        prefs.edit().putBoolean("climate_wheel", on).apply()
+    }
+
     fun changeTemperature(delta: Double) {
         val t = (_temperature.value + delta).coerceIn(16.0, 28.0)
         _temperature.value = t
@@ -222,40 +251,62 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Climatisation à distance : Ford n'a qu'une commande, le démarrage à distance.
-     * On règle d'abord le profil de climatisation (température cible, dégivrage),
-     * puis on lance le démarrage ; la voiture chauffe ou refroidit selon la température.
+     * On règle d'abord le profil de climatisation (température, dégivrage, sièges et
+     * volant chauffants) puis on lance le démarrage ; la voiture chauffe ou refroidit
+     * selon la température.
      */
     fun toggleClimate() {
         if (status.value?.remoteStartActive == true) {
             runCommand(Busy.CLIMATE, "cancelRemoteStart", "Climatisation arrêtée.")
             return
         }
-        val defrost = _defrost.value
-        val temp = _temperature.value
-        runCommand(Busy.CLIMATE, "remoteStart", "Climatisation lancée.") {
-            runCatching {
-                val profile = api.remoteClimateProfile()
-                val updated = JSONArray()
-                val wanted = mapOf(
-                    "SetPointTemp_Rq" to String.format(Locale.US, "%.1f", temp).replace('.', '_'),
-                    "RccRearDefrost_Rq" to if (defrost) "On" else "Off",
-                    "RccHeatedWindshield_Rq" to if (defrost) "On" else "Off",
-                )
-                val seen = mutableSetOf<String>()
-                for (i in 0 until profile.length()) {
-                    val p = profile.optJSONObject(i) ?: continue
-                    val type = p.optString("preferenceType")
-                    val copy = JSONObject(p.toString())
-                    wanted[type]?.let { copy.put("preferenceValue", it); seen += type }
-                    updated.put(copy)
+        val settings = currentClimate()
+        if (_busy.value != null) return
+        _busy.value = Busy.CLIMATE
+        viewModelScope.launch {
+            try {
+                _message.value = when (stream.execute("remoteStart") { api.startWithClimate(settings) }) {
+                    CommandResult.SUCCESS -> "Climatisation lancée."
+                    CommandResult.SENT -> "Commande envoyée à la voiture."
+                    CommandResult.FAILED -> "La voiture a refusé la commande."
+                    CommandResult.TIMEOUT -> "Pas de réponse de la voiture (elle est peut-être hors réseau)."
                 }
-                if ("SetPointTemp_Rq" !in seen) {
-                    updated.put(JSONObject().put("preferenceType", "SetPointTemp_Rq").put("preferenceValue", wanted["SetPointTemp_Rq"]))
-                }
-                api.updateRemoteClimateProfile(updated)
-            }.onFailure { if (it is AuthExpiredException) throw it }
-            // Si le profil n'a pas pu être mis à jour, la voiture utilisera ses derniers réglages.
+            } catch (e: Exception) {
+                handleError(e)
+            } finally {
+                _busy.value = null
+            }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Démarrages programmés
+    // ------------------------------------------------------------------
+
+    val canScheduleExact: Boolean get() = ScheduleScheduler.canScheduleExact(getApplication())
+
+    fun saveSchedule(schedule: Schedule) {
+        val list = _schedules.value.filter { it.id != schedule.id } + schedule
+        persistSchedules(list)
+        ScheduleScheduler.arm(getApplication(), schedule)
+    }
+
+    fun deleteSchedule(id: String) {
+        persistSchedules(_schedules.value.filter { it.id != id })
+        ScheduleScheduler.cancel(getApplication(), id)
+    }
+
+    fun toggleSchedule(id: String, enabled: Boolean) {
+        val list = _schedules.value.map { if (it.id == id) it.copy(enabled = enabled) else it }
+        persistSchedules(list)
+        val s = list.first { it.id == id }
+        if (enabled) ScheduleScheduler.arm(getApplication(), s) else ScheduleScheduler.cancel(getApplication(), id)
+    }
+
+    private fun persistSchedules(list: List<Schedule>) {
+        val sorted = list.sortedWith(compareBy({ it.hour }, { it.minute }))
+        scheduleStore.save(sorted)
+        _schedules.value = sorted
     }
 
     /**

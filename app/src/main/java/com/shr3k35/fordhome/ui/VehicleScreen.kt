@@ -68,6 +68,8 @@ fun VehicleScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
     val connection by vm.connection.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val defrost by vm.defrost.collectAsStateWithLifecycle()
+    val heatedSeats by vm.heatedSeats.collectAsStateWithLifecycle()
+    val heatedWheel by vm.heatedWheel.collectAsStateWithLifecycle()
     val streamError by vm.streamError.collectAsStateWithLifecycle()
     val temp by vm.temperature.collectAsStateWithLifecycle()
     val s = status ?: VehicleStatus()
@@ -108,12 +110,16 @@ fun VehicleScreen(vm: AppViewModel, modifier: Modifier = Modifier) {
             }
         }
 
+        VehicleImageCard(vm.vehicleImageUrl, s.cabinTempC, s.outsideTempC)
         LockCard(s, busy == Busy.LOCK, enabled = busy == null && status != null) { vm.toggleLock() }
         EnergyCard(s)
         ClimateCard(
-            s = s, busy = busy, temp = temp, defrost = defrost, enabled = status != null,
-            onTemp = vm::changeTemperature, onDefrost = vm::setDefrost, onToggle = vm::toggleClimate,
+            s = s, busy = busy, temp = temp, defrost = defrost,
+            heatedSeats = heatedSeats, heatedWheel = heatedWheel, enabled = status != null,
+            onTemp = vm::changeTemperature, onDefrost = vm::setDefrost,
+            onSeats = vm::setHeatedSeats, onWheel = vm::setHeatedWheel, onToggle = vm::toggleClimate,
         )
+        LocationCard(s.latitude, s.longitude)
 
         // Petites cases d'état
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -282,8 +288,10 @@ private fun Gauge(icon: ImageVector, color: Color, label: String, percent: Doubl
 
 @Composable
 private fun ClimateCard(
-    s: VehicleStatus, busy: Busy?, temp: Double, defrost: Boolean, enabled: Boolean,
-    onTemp: (Double) -> Unit, onDefrost: (Boolean) -> Unit, onToggle: () -> Unit,
+    s: VehicleStatus, busy: Busy?, temp: Double, defrost: Boolean,
+    heatedSeats: Boolean, heatedWheel: Boolean, enabled: Boolean,
+    onTemp: (Double) -> Unit, onDefrost: (Boolean) -> Unit,
+    onSeats: (Boolean) -> Unit, onWheel: (Boolean) -> Unit, onToggle: () -> Unit,
 ) {
     val running = s.remoteStartActive
     val pending = busy == Busy.CLIMATE
@@ -316,23 +324,9 @@ private fun ClimateCard(
             StepButton("+", "Augmenter la température") { onTemp(0.5) }
         }
 
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .toggleable(value = defrost, role = Role.Switch, onValueChange = onDefrost),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Dégivrage", color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Pare-brise et lunette arrière chauffants", color = C.Muted, fontSize = 12.sp)
-            }
-            Switch(
-                checked = defrost, onCheckedChange = null,
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = C.Accent, checkedThumbColor = C.Text,
-                    uncheckedTrackColor = C.Border, uncheckedThumbColor = C.Text, uncheckedBorderColor = C.Border,
-                )
-            )
-        }
+        ToggleRow("Dégivrage", "Pare-brise et lunette arrière chauffants", defrost, onDefrost)
+        ToggleRow("Sièges chauffants", "Sièges avant, si équipés", heatedSeats, onSeats)
+        ToggleRow("Volant chauffant", "Si équipé", heatedWheel, onWheel)
 
         Button(
             onClick = onToggle,
@@ -371,6 +365,27 @@ private fun remoteStartText(s: VehicleStatus): String {
     val end = s.remoteStartEndsAt ?: return "En marche"
     val mins = ((end - System.currentTimeMillis() / 1000) / 60).coerceAtLeast(0)
     return "En marche · arrêt auto dans $mins min"
+}
+
+@Composable
+fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = C.Muted, fontSize = 12.sp)
+        }
+        Switch(
+            checked = checked, onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = C.Accent, checkedThumbColor = C.Text,
+                uncheckedTrackColor = C.Border, uncheckedThumbColor = C.Text, uncheckedBorderColor = C.Border,
+            )
+        )
+    }
 }
 
 @Composable

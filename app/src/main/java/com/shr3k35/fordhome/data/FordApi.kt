@@ -20,7 +20,7 @@ class FordApiException(message: String, val httpCode: Int = 0) : Exception(messa
 /** La session Ford n'est plus valable : il faut se reconnecter. */
 class AuthExpiredException : Exception("Session Ford expirée, reconnecte-toi.")
 
-data class GarageVehicle(val vin: String, val name: String)
+data class GarageVehicle(val vin: String, val name: String, val imageUrl: String? = null)
 
 /**
  * Client de l'API FordPass non officielle (celle qu'utilise l'app FordPass).
@@ -52,6 +52,8 @@ class FordApi(private val store: SecureStore) {
         private set
     var vehicleName: String? = store.get("vehicle_name")
         private set
+    var vehicleImageUrl: String? = store.get("vehicle_image")
+        private set
 
     val isLoggedIn: Boolean get() = refreshToken != null
     val hasVehicle: Boolean get() = vin != null
@@ -59,14 +61,16 @@ class FordApi(private val store: SecureStore) {
     fun selectVehicle(v: GarageVehicle) {
         vin = v.vin
         vehicleName = v.name
+        vehicleImageUrl = v.imageUrl
         store.put("vin", v.vin)
         store.put("vehicle_name", v.name)
+        store.put("vehicle_image", v.imageUrl)
     }
 
     fun logout() {
         accessToken = null; refreshToken = null; autoToken = null
         expiresAt = 0; autoExpiresAt = 0
-        vin = null; vehicleName = null
+        vin = null; vehicleName = null; vehicleImageUrl = null
         store.clear()
     }
 
@@ -218,7 +222,9 @@ class FordApi(private val store: SecureStore) {
                     val model = profile?.optString("model").orEmpty()
                         .ifEmpty { v.optString("vehicleType").ifEmpty { v.optString("modelName") } }
                     val nick = profile?.optString("nickName").orEmpty().ifEmpty { v.optString("nickName") }
-                    GarageVehicle(vin, nick.ifEmpty { model.ifEmpty { "Mon véhicule" } })
+                    val image = (profile?.optString("vehicleImage").orEmpty().ifEmpty { v.optString("vehicleImage") })
+                        .takeIf { it.startsWith("http") }
+                    GarageVehicle(vin, nick.ifEmpty { model.ifEmpty { "Mon véhicule" } }, image)
                 }
             }
         }
@@ -273,6 +279,44 @@ class FordApi(private val store: SecureStore) {
                 if (resp.code !in 200..205) throw httpError("Mise à jour clim", resp.code, resp.body?.string())
             }
         }
+    }
+
+    /**
+     * Applique les réglages de climatisation (température, dégivrage, sièges et
+     * volant chauffants s'ils existent sur le véhicule) puis lance le démarrage à
+     * distance. Utilisé par l'écran et par les démarrages programmés.
+     * Si le profil ne peut pas être mis à jour, on démarre quand même avec les
+     * derniers réglages de la voiture.
+     */
+    suspend fun startWithClimate(settings: ClimateSettings): String {
+        runCatching {
+            val profile = remoteClimateProfile()
+            // Valeurs qu'on gère, par type de préférence Ford
+            val wanted = buildMap {
+                put("SetPointTemp_Rq", settings.tempPreference)
+                put("RccRearDefrost_Rq", if (settings.defrost) "On" else "Off")
+                put("RccHeatedWindshield_Rq", if (settings.defrost) "On" else "Off")
+                put("RccHeatedSteeringWheel_Rq", if (settings.heatedWheel) "On" else "Off")
+                put("RccLeftFrontClimateSeat_Rq", if (settings.heatedSeats) "Heat2" else "Off")
+                put("RccRightFrontClimateSeat_Rq", if (settings.heatedSeats) "Heat2" else "Off")
+            }
+            val updated = JSONArray()
+            var hasTemp = false
+            for (i in 0 until profile.length()) {
+                val p = profile.optJSONObject(i) ?: continue
+                val type = p.optString("preferenceType")
+                val copy = JSONObject(p.toString())
+                // On ne touche qu'aux préférences déjà présentes = celles que la voiture gère.
+                wanted[type]?.let { copy.put("preferenceValue", it) }
+                if (type == "SetPointTemp_Rq") hasTemp = true
+                updated.put(copy)
+            }
+            if (!hasTemp) {
+                updated.put(JSONObject().put("preferenceType", "SetPointTemp_Rq").put("preferenceValue", settings.tempPreference))
+            }
+            updateRemoteClimateProfile(updated)
+        }.onFailure { if (it is AuthExpiredException) throw it }
+        return sendCommand("remoteStart")
     }
 
     /**

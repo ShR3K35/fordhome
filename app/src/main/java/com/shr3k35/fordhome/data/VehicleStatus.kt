@@ -25,6 +25,10 @@ data class VehicleStatus(
     val ignitionOn: Boolean? = null,
     val remoteStartActive: Boolean = false,
     val remoteStartEndsAt: Long? = null,
+    val cabinTempC: Double? = null,
+    val outsideTempC: Double? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val lastUpdate: Long? = null,
 ) {
     val totalRangeKm: Double?
@@ -129,6 +133,18 @@ data class VehicleStatus(
             val cdEnds = if (cdValue != null && cdValue > 0) (time(countdown?.optString("updateTime")) ?: (System.currentTimeMillis() / 1000)) + cdValue else null
             val remoteActive = cdEnds != null && cdEnds > System.currentTimeMillis() / 1000
 
+            // Températures
+            val cabin = m.num("cabinTemperature")
+            val outside = m.num("outsideTemperature") ?: m.num("ambientTemp")
+
+            // Position GPS : position.value.location.{lat,lon}
+            val loc = m.optJSONObject("position")?.optJSONObject("value")?.optJSONObject("location")
+            fun coord(vararg keys: String): Double? = keys.firstNotNullOfOrNull { k ->
+                loc?.opt(k)?.let { (it as? Number)?.toDouble() ?: (it as? String)?.toDoubleOrNull() }
+            }
+            val lat = coord("lat", "latitude")
+            val lon = coord("lon", "lng", "longitude")
+
             // Dernière mise à jour connue
             val last = listOf("xevBatteryStateOfCharge", "fuelLevel", "odometer", "ignitionStatus")
                 .mapNotNull { k -> time(m.optJSONObject(k)?.optString("updateTime")) }
@@ -151,6 +167,10 @@ data class VehicleStatus(
                 ignitionOn = m.str("ignitionStatus")?.let { it == "ON" || it == "RUN" || it == "START" },
                 remoteStartActive = remoteActive,
                 remoteStartEndsAt = cdEnds,
+                cabinTempC = cabin,
+                outsideTempC = outside,
+                latitude = lat,
+                longitude = lon,
                 lastUpdate = last,
             )
         }
