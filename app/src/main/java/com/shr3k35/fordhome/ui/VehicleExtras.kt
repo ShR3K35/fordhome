@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,17 +107,31 @@ fun LocationCard(lat: Double?, lon: Double?) {
             return@Column
         }
 
+        // Coordonnées en texte : visibles même si la carte ne charge pas.
+        Text(
+            String.format(Locale.US, "%.5f, %.5f", lat, lon),
+            color = C.Faint, fontSize = 12.sp
+        )
+
         Box(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(14.dp)).background(C.Ground)) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        setBackgroundColor(0xFF0E1116.toInt())
+            // key() : on ne (re)crée la WebView que si la position change, sinon elle
+            // se rechargerait à chaque donnée reçue et resterait blanche.
+            key(lat, lon) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
+                            webViewClient = WebViewClient()
+                            setBackgroundColor(0xFF0E1116.toInt())
+                            loadDataWithBaseURL("https://unpkg.com", mapHtml(lat, lon), "text/html", "utf-8", null)
+                        }
                     }
-                },
-                update = { web -> web.loadDataWithBaseURL("https://unpkg.com", mapHtml(lat, lon), "text/html", "utf-8", null) }
-            )
+                )
+            }
         }
     }
 }
