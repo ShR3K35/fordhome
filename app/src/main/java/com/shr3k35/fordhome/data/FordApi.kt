@@ -22,6 +22,9 @@ class AuthExpiredException : Exception("Session Ford expirée, reconnecte-toi.")
 
 data class GarageVehicle(val vin: String, val name: String, val imageUrl: String? = null)
 
+/** Un message / événement envoyé par la voiture (centre de messages FordPass). */
+data class CarMessage(val title: String, val body: String, val date: String, val type: String)
+
 /**
  * Client de l'API FordPass non officielle (celle qu'utilise l'app FordPass).
  * Deux jetons : le jeton « Ford » (api.vehicle.ford.com) et le jeton « Autonomic »
@@ -245,6 +248,33 @@ class FordApi(private val store: SecureStore) {
                 val obj = readJson(resp)
                 val arr = obj.optJSONArray("energyTransferLogs") ?: JSONArray()
                 (0 until arr.length()).mapNotNull { ChargeSession.fromFordLog(arr.optJSONObject(it)) }
+            }
+        }
+    }
+
+    /** Messages et événements du véhicule (centre de messages FordPass). */
+    suspend fun messages(): List<CarMessage> {
+        val token = fordToken()
+        return withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${FordConfig.FOUNDATIONAL_API}/messagecenter/v3/messages")
+                .fordHeaders(token)
+                .get().build()
+            http.newCall(req).execute().use { resp ->
+                if (resp.code != 200) throw httpError("Messages", resp.code, resp.body?.string())
+                val obj = readJson(resp)
+                val arr = obj.optJSONObject("result")?.optJSONArray("messages")
+                    ?: obj.optJSONArray("messages") ?: JSONArray()
+                (0 until arr.length()).mapNotNull { i ->
+                    val m = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val title = listOf("messageSubject", "subject", "title", "messageType")
+                        .firstNotNullOfOrNull { k -> m.optString(k).takeIf { it.isNotBlank() } } ?: "Message"
+                    val body = listOf("messageBody", "body", "message", "messageText")
+                        .firstNotNullOfOrNull { k -> m.optString(k).takeIf { it.isNotBlank() } } ?: ""
+                    val date = listOf("createdDate", "messageDate", "date", "timestamp")
+                        .firstNotNullOfOrNull { k -> m.optString(k).takeIf { it.isNotBlank() } } ?: ""
+                    CarMessage(title, body, date, m.optString("messageType"))
+                }
             }
         }
     }

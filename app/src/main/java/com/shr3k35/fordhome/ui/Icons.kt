@@ -46,6 +46,12 @@ object Ico {
     val Left = stroke("left", "M15 6l-6 6 6 6")
     val Right = stroke("right", "M9 6l6 6-6 6")
     val Logout = stroke("logout", "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4", "M16 17l5-5-5-5", "M21 12H9")
+    val Gauge = stroke("gauge", "M4 16a8 8 0 1 1 16 0", "M12 16l4-4", "M4 16h2", "M18 16h2")
+    val Journal = stroke(
+        "journal",
+        "M8 6h11", "M8 12h11", "M8 18h11",
+        "M4 6h.01", "M4 12h.01", "M4 18h.01",
+    )
     val Calendar = stroke(
         "calendar",
         "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",

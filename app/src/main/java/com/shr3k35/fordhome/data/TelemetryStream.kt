@@ -35,6 +35,14 @@ class TelemetryStream(private val api: FordApi, private val scope: CoroutineScop
     private val _status = MutableStateFlow<VehicleStatus?>(null)
     val status: StateFlow<VehicleStatus?> = _status.asStateFlow()
 
+    /** Toutes les valeurs brutes de la voiture (écran Avancé). */
+    private val _metricsRows = MutableStateFlow<List<MetricRow>>(emptyList())
+    val metricsRows: StateFlow<List<MetricRow>> = _metricsRows.asStateFlow()
+
+    /** Journal des changements reçus (écran Journal), plus récent en premier. */
+    private val _log = MutableStateFlow<List<LogEntry>>(emptyList())
+    val log: StateFlow<List<LogEntry>> = _log.asStateFlow()
+
     /** Dernière erreur de connexion au flux (null quand tout va bien). */
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -161,6 +169,11 @@ class TelemetryStream(private val api: FordApi, private val scope: CoroutineScop
                         metrics.put(key, value)
                     }
                 }
+                // Journal des changements reçus (plus récent en premier, 300 max)
+                val entries = MetricsFormat.logEntries(newMetrics, System.currentTimeMillis())
+                if (entries.isNotEmpty()) {
+                    _log.value = (entries.reversed() + _log.value).take(300)
+                }
             }
             // states : contient le suivi des commandes envoyées
             data.optJSONObject("states")?.let { states ->
@@ -180,6 +193,7 @@ class TelemetryStream(private val api: FordApi, private val scope: CoroutineScop
                 }
             }
             _status.value = VehicleStatus.fromMetrics(metrics)
+            _metricsRows.value = MetricsFormat.rows(metrics)
         }
     }
 

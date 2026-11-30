@@ -41,9 +41,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.shr3k35.fordhome.ui.AdvancedScreen
 import com.shr3k35.fordhome.ui.AppViewModel
 import com.shr3k35.fordhome.ui.C
 import com.shr3k35.fordhome.ui.ConsumptionScreen
+import com.shr3k35.fordhome.ui.LogScreen
 import com.shr3k35.fordhome.ui.FordHomeTheme
 import com.shr3k35.fordhome.ui.Ico
 import com.shr3k35.fordhome.ui.LoginScreen
@@ -115,17 +117,21 @@ private fun MainTabs(vm: AppViewModel) {
             when (tab) {
                 0 -> VehicleScreen(vm)
                 1 -> ScheduleScreen(vm)
+                2 -> AdvancedScreen(vm)
+                3 -> LogScreen(vm)
                 else -> ConsumptionScreen(vm)
             }
         }
         HorizontalDivider(color = C.Surface2)
         Row(
-            Modifier.fillMaxWidth().background(C.NavBar).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().background(C.NavBar).navigationBarsPadding().padding(horizontal = 4.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             NavItem("Véhicule", Ico.Car, tab == 0, Modifier.weight(1f)) { tab = 0 }
             NavItem("Départs", Ico.Calendar, tab == 1, Modifier.weight(1f)) { tab = 1 }
-            NavItem("Consommation", Ico.Chart, tab == 2, Modifier.weight(1f)) { tab = 2 }
+            NavItem("Avancé", Ico.Gauge, tab == 2, Modifier.weight(1f)) { tab = 2 }
+            NavItem("Journal", Ico.Journal, tab == 3, Modifier.weight(1f)) { tab = 3 }
+            NavItem("Conso", Ico.Chart, tab == 4, Modifier.weight(1f)) { tab = 4 }
         }
     }
 }
@@ -134,11 +140,11 @@ private fun MainTabs(vm: AppViewModel) {
 private fun NavItem(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val color = if (selected) C.Accent else C.Muted
     Column(
-        modifier.clickable(role = Role.Tab, onClick = onClick).padding(6.dp),
+        modifier.clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 2.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
-        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

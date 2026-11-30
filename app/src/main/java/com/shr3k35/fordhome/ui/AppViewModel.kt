@@ -6,8 +6,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.shr3k35.fordhome.data.AuthExpiredException
 import com.shr3k35.fordhome.data.ChargeHistoryStore
+import com.shr3k35.fordhome.data.CarMessage
 import com.shr3k35.fordhome.data.ChargeSession
 import com.shr3k35.fordhome.data.ClimateSettings
+import com.shr3k35.fordhome.data.LogEntry
+import com.shr3k35.fordhome.data.MetricRow
 import com.shr3k35.fordhome.data.CommandResult
 import com.shr3k35.fordhome.data.Connection
 import com.shr3k35.fordhome.data.FordApi
@@ -52,6 +55,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val status: StateFlow<VehicleStatus?> = stream.status
     val connection: StateFlow<Connection> = stream.connection
     val streamError: StateFlow<String?> = stream.error
+    val metricsRows: StateFlow<List<MetricRow>> = stream.metricsRows
+    val liveLog: StateFlow<List<LogEntry>> = stream.log
+
+    private val _messages = MutableStateFlow<List<CarMessage>>(emptyList())
+    val messages: StateFlow<List<CarMessage>> = _messages.asStateFlow()
+    private val _messagesNote = MutableStateFlow<String?>(null)
+    val messagesNote: StateFlow<String?> = _messagesNote.asStateFlow()
 
     private val _busy = MutableStateFlow<Busy?>(null)
     val busy: StateFlow<Busy?> = _busy.asStateFlow()
@@ -190,6 +200,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (_screen.value == Screen.Main) {
             stream.start()
             refreshHistory()
+            refreshMessages()
+        }
+    }
+
+    fun refreshMessages() {
+        viewModelScope.launch {
+            try {
+                _messages.value = api.messages()
+                _messagesNote.value = null
+            } catch (e: AuthExpiredException) {
+                sessionExpired()
+            } catch (e: Exception) {
+                _messagesNote.value = "Messages indisponibles (${e.message})."
+            }
         }
     }
 
