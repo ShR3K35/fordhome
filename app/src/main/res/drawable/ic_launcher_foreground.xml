@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Silhouette de voiture -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#5B9BFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M34,62 L34,54 L40,42 L68,42 L74,54 L74,62 Z" />
+    <path
+        android:fillColor="#5B9BFF"
+        android:pathData="M30,60 L78,60 L78,68 L30,68 Z" />
+    <path
+        android:fillColor="#0E1116"
+        android:pathData="M38,64 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <path
+        android:fillColor="#0E1116"
+        android:pathData="M70,64 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+</vector>
