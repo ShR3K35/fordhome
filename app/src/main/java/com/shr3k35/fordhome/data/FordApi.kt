@@ -238,7 +238,7 @@ class FordApi(private val store: SecureStore) {
                 if (resp.code != 200) throw FordApiException("Historique de charge : HTTP ${resp.code}", resp.code)
                 val obj = readJson(resp)
                 val arr = obj.optJSONArray("energyTransferLogs") ?: JSONArray()
-                (0 until arr.length()).mapNotNull { ChargeSession.fromFordLog(arr.optJSONObject(i)) }
+                (0 until arr.length()).mapNotNull { ChargeSession.fromFordLog(arr.optJSONObject(it)) }
             }
         }
     }
